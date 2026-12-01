@@ -656,7 +656,7 @@
 
         <div id="saveMap" class="map-box"></div>
         <p style="font-size:0.78rem; color:var(--text-muted); margin:7px 0 14px;">
-          💡 يمكنك سحب الدبوس أو الضغط على أي نقطة في الخريطة لتعديل موقع السيارة يدويًا بدقة.
+          💡 جوه المول أو الجراج الـ GPS بيضعف — اسحب الدبوس أو اضغط على مكان العربية على الخريطة، واكتب الدور ورقم الموقف، وده أدق من الـ GPS جوه المبنى.
         </p>
 
         <div class="form-group">
@@ -1103,6 +1103,55 @@
       });
     }
 
+    // قراءات GPS متعددة ويُحتفظ بأدق قراءة (الأقل ± متر) — أدق من قراءة واحدة،
+    // خصوصًا عند حدود المباني والمواقف المفتوحة. جوه المول نفسه الـ GPS ضعيف
+    // بطبيعته، فالضبط اليدوي للدبوس يبقى هو الأدق هناك.
+    function getBestGPS(onProgress, maxWaitMs = 12000) {
+      return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) {
+          reject({ code: 0, message: 'متصفحك لا يدعم تحديد الموقع الجغرافي (GPS).' });
+          return;
+        }
+        let best = null;
+        let fixes = 0;
+        let done = false;
+        const finish = (result, err) => {
+          if (done) return;
+          done = true;
+          navigator.geolocation.clearWatch(watchId);
+          clearTimeout(timer);
+          if (result) resolve(result);
+          else reject(err || { code: 2, message: 'تعذر تحديد موقعك الحالي.' });
+        };
+        const timer = setTimeout(() => finish(best, best ? null : { code: 3, message: 'انتهت مهلة تحديد الموقع بسبب ضعف الإشارة. يمكنك المحاولة مجددًا أو سحب الدبوس يدويًا على الخريطة.' }), maxWaitMs);
+        const watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            fixes += 1;
+            const fix = {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracy: Math.round(pos.coords.accuracy)
+            };
+            if (!best || fix.accuracy < best.accuracy) best = fix;
+            if (typeof onProgress === 'function') onProgress(best, fixes);
+            if (best.accuracy <= 8) finish(best); // دقة ممتازة — لا داعي للانتظار أكثر
+          },
+          (err) => {
+            // إذا لم تصل أي قراءة أصلًا، نفشل فورًا؛ وإلا نكتفي بأفضل قراءة وصلت
+            if (!best) {
+              let msg = 'تعذر تحديد موقعك الحالي.';
+              if (err.code === 1) msg = 'تم رفض إذن الوصول للموقع. يرجى السماح بصلاحية الموقع من إعدادات المتصفح.';
+              else if (err.code === 2) msg = 'إشارة الـ GPS غير متاحة حاليًا. تأكد من تفعيل الموقع (Location) في هاتفك أو حدد موقعك يدويًا على الخريطة.';
+              finish(null, { code: err.code, message: msg });
+            } else {
+              finish(best);
+            }
+          },
+          { enableHighAccuracy: true, timeout: maxWaitMs, maximumAge: 0 }
+        );
+      });
+    }
+
     function openPhotoModal(src) {
       document.getElementById('photoModalImg').src = src;
       document.getElementById('photoModal').classList.add('show');
@@ -1297,37 +1346,64 @@
         const pos = saveMarker.getLatLng();
         draftCoords.lat = pos.lat;
         draftCoords.lng = pos.lng;
+        draftCoords.accuracy = null; // موقع يدوي — لا نعرض دقة GPS قديمة
+        updateAccuracyBadge();
         showToast('تم تعديل موقع الدبوس يدويًا ✓');
       });
 
       saveMap.on('click', (e) => {
         draftCoords.lat = e.latlng.lat;
         draftCoords.lng = e.latlng.lng;
+        draftCoords.accuracy = null; // موقع يدوي — لا نعرض دقة GPS قديمة
         saveMarker.setLatLng(e.latlng);
+        updateAccuracyBadge();
       });
+    }
+
+    function gpsQualityInfo(accuracy) {
+      if (accuracy === null || accuracy === undefined) return { label: 'موقع يدوي على الخريطة', cls: 'badge-amber' };
+      if (accuracy > 50) return { label: 'ضعيفة', cls: 'badge-red' };
+      if (accuracy > 20) return { label: 'متوسطة', cls: 'badge-amber' };
+      return { label: 'ممتازة', cls: 'badge-green' };
+    }
+
+    function updateAccuracyBadge() {
+      const accBadge = document.getElementById('gpsAccuracyBadge');
+      if (draftCoords.accuracy === null || draftCoords.accuracy === undefined) {
+        accBadge.className = 'badge badge-amber';
+        accBadge.textContent = '📍 موقع يدوي على الخريطة';
+        return;
+      }
+      const q = gpsQualityInfo(draftCoords.accuracy);
+      accBadge.className = `badge ${q.cls}`;
+      accBadge.textContent = `الدقة: ± ${draftCoords.accuracy} متر (${q.label})`;
     }
 
     async function detectSaveGPS() {
       const box = document.getElementById('gpsStatusBox');
-      const accBadge = document.getElementById('gpsAccuracyBadge');
       box.className = 'alert-box alert-info';
-      box.textContent = '🛰️ جاري تحديد موقعك الحالي بدقة عالية عبر GPS...';
+      box.textContent = '🛰️ جاري تحديد موقعك عبر GPS — نلتقط عدة قراءات ونحتفظ بأدقها...';
 
       try {
-        const pos = await getGPS();
+        const pos = await getBestGPS((best, fixes) => {
+          draftCoords = best;
+          initSaveMap(best.lat, best.lng);
+          updateAccuracyBadge();
+          box.textContent = `🛰️ جاري تحسين الدقة... قراءة ${fixes} — أفضل دقة حتى الآن ± ${best.accuracy} متر.`;
+        });
         draftCoords = pos;
         initSaveMap(pos.lat, pos.lng);
+        updateAccuracyBadge();
 
-        let quality = 'ممتازة';
-        let badgeCls = 'badge-green';
-        if (pos.accuracy > 50) { quality = 'ضعيفة (يُفضّل ضبط الدبوس يدويًا)'; badgeCls = 'badge-red'; }
-        else if (pos.accuracy > 20) { quality = 'متوسطة'; badgeCls = 'badge-amber'; }
-
-        accBadge.className = `badge ${badgeCls}`;
-        accBadge.textContent = `الدقة: ± ${pos.accuracy} متر (${quality})`;
-        box.className = 'alert-box alert-info';
-        box.textContent = `✅ تم التقاط الإحداثيات (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}).`;
+        if (pos.accuracy > 25) {
+          box.className = 'alert-box alert-warning';
+          box.textContent = `⚠️ الدقة ضعيفة (± ${pos.accuracy} متر) — غالبًا أنت جوه مبنى (مول / جراج) والـ GPS لا يعمل بدقة هناك. اسحب الدبوس على الخريطة لمكان العربية بالظبط، واكتب الدور ورقم الموقف.`;
+        } else {
+          box.className = 'alert-box alert-info';
+          box.textContent = `✅ تم التقاط الإحداثيات (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}) بأفضل دقة متاحة.`;
+        }
       } catch (err) {
+        const accBadge = document.getElementById('gpsAccuracyBadge');
         accBadge.className = 'badge badge-red';
         accBadge.textContent = 'GPS غير متاح';
         box.className = 'alert-box alert-danger';
