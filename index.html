@@ -656,7 +656,7 @@
 
         <div id="saveMap" class="map-box"></div>
         <p style="font-size:0.78rem; color:var(--text-muted); margin:7px 0 14px;">
-          💡 جوه المول أو الجراج الـ GPS بيضعف — اسحب الدبوس أو اضغط على مكان العربية على الخريطة، واكتب الدور ورقم الموقف، وده أدق من الـ GPS جوه المبنى.
+          💡 جوه المول أو الجراج الـ GPS بيضعف — اسحب الدبوس أو اضغط على مكان العربية على الخريطة، واكتب الدور ورقم الموقف، وده أدق من الـ GPS جوه المبنى. النقطة الزرقاء على الخريطة هي موقعك الحالي حسب GPS، والدبوس هو مكان العربية.
         </p>
 
         <div class="form-group">
@@ -1014,6 +1014,7 @@
     // Maps & GPS Watchers
     let homeMiniMap = null;
     let saveMap = null, saveMarker = null;
+    let myLocationMarker = null, myLocationCircle = null;
     let returnMap = null, returnCarMarker = null, returnUserMarker = null, returnLine = null;
     let favMap = null, favMarker = null;
     let returnWatchId = null;
@@ -1379,6 +1380,23 @@
       accBadge.textContent = `الدقة: ± ${draftCoords.accuracy} متر (${q.label})`;
     }
 
+    // نقطة زرقاء = موقعك الحالي حسب GPS، والدائرة حولها = هامش الخطأ.
+    // الدبوس = مكان السيارة. لو النقطة الزرقاء بعيدة عن الدبوس، فالـ GPS
+    // هو اللي مش مظبوط وقتها (أو المكان المحفوظ قديم) — اسحب الدبوس لمكان العربية.
+    function updateMyLocationDot(pos) {
+      if (typeof L === 'undefined' || !saveMap) return;
+      const ll = [pos.lat, pos.lng];
+      if (!myLocationMarker) {
+        myLocationMarker = L.circleMarker(ll, { radius: 8, color: '#ffffff', weight: 2, fillColor: '#2563eb', fillOpacity: 1 }).addTo(saveMap);
+        myLocationCircle = L.circle(ll, { radius: pos.accuracy || 50, color: '#2563eb', weight: 1, fillOpacity: 0.12 }).addTo(saveMap);
+        myLocationMarker.bindPopup('📍 موقعك الحالي (GPS)');
+      } else {
+        myLocationMarker.setLatLng(ll);
+        myLocationCircle.setLatLng(ll);
+        myLocationCircle.setRadius(pos.accuracy || 50);
+      }
+    }
+
     async function detectSaveGPS() {
       const box = document.getElementById('gpsStatusBox');
       box.className = 'alert-box alert-info';
@@ -1388,11 +1406,13 @@
         const pos = await getBestGPS((best, fixes) => {
           draftCoords = best;
           initSaveMap(best.lat, best.lng);
+          updateMyLocationDot(best);
           updateAccuracyBadge();
           box.textContent = `🛰️ جاري تحسين الدقة... قراءة ${fixes} — أفضل دقة حتى الآن ± ${best.accuracy} متر.`;
         });
         draftCoords = pos;
         initSaveMap(pos.lat, pos.lng);
+        updateMyLocationDot(pos);
         updateAccuracyBadge();
 
         if (pos.accuracy > 25) {
