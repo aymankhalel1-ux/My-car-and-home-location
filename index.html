@@ -1415,7 +1415,10 @@
         updateMyLocationDot(pos);
         updateAccuracyBadge();
 
-        if (pos.accuracy > 25) {
+        if (pos.accuracy >= 500) {
+          box.className = 'alert-box alert-danger';
+          box.textContent = `⚠️ الدقة ± ${pos.accuracy} متر — دي دقة "الموقع التقريبي" مش GPS دقيق. المتصفح واخد إذن موقع تقريبي بس، فمكانه ممكن يبعد كيلومترات عن مكانك الحقيقي. الحل: إعدادات الموبايل ← التطبيقات ← Chrome (المتصفح اللي بتفتح منه التطبيق) ← الأذونات ← الموقع ← فعّل "استخدام الموقع الدقيق" (Use precise location)، وتأكد إن الموقع شغال في الموبايل. ولحد ما يتظبط، اسحب الدبوس لمكان العربية على الخريطة.`;
+        } else if (pos.accuracy > 25) {
           box.className = 'alert-box alert-warning';
           box.textContent = `⚠️ الدقة ضعيفة (± ${pos.accuracy} متر) — غالبًا أنت جوه مبنى (مول / جراج) والـ GPS لا يعمل بدقة هناك. اسحب الدبوس على الخريطة لمكان العربية بالظبط، واكتب الدور ورقم الموقف.`;
         } else {
